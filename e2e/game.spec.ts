@@ -1,17 +1,23 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type W = { __game: any; __physics: any };
+type W = { __game: any; __bot?: number };
 
-const activeScene = (page: Page) =>
-  page.evaluate(() => (window as unknown as W).__game.scene.getScenes(true).map((s: any) => s.scene.key).join(','));
+const game = (page: Page) => page.evaluate(() => (window as unknown as W).__game.scene.getScenes(true).map((s: any) => s.scene.key).join(','));
 
 async function waitForScene(page: Page, key: string, timeout = 15_000) {
   await page.waitForFunction((k) => (window as unknown as W).__game?.scene.getScene(k)?.sys.isActive(), key, { timeout });
 }
 
-async function startRun(page: Page, difficulty: 'normal' | 'hard' | 'hell') {
-  await page.goto('/');
+const runState = (page: Page) =>
+  page.evaluate(() => {
+    const r = (window as unknown as W).__game.scene.getScene('Run');
+    const s = r.state;
+    return { score: s.score, gapM: s.gapM, bags: s.bags, delivered: s.delivered, stumbles: s.stumbles, throws: s.throws, flying: s.flight !== null, lane: r.currentLane(), over: s.over };
+  });
+
+async function startRun(page: Page, difficulty: 'normal' | 'hard' | 'hell', url = '/') {
+  await page.goto(url);
   await waitForScene(page, 'Menu');
   await page.evaluate((d) => {
     const m = (window as unknown as W).__game.scene.getScene('Menu');
@@ -21,153 +27,183 @@ async function startRun(page: Page, difficulty: 'normal' | 'hard' | 'hell') {
   await waitForScene(page, 'Intro');
   await page.waitForTimeout(500); // keys are armed shortly after a scene starts
   await page.keyboard.press('Space'); // skip intro
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Stair').controlling, null, { timeout: 10_000 });
+  await waitForScene(page, 'Run');
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').running, null, { timeout: 10_000 });
 }
 
-/** Alternate A/D and react to events until the stairs are done. */
-async function runStairs(page: Page) {
-  let foot = 'KeyA';
-  for (let i = 0; i < 800; i++) {
-    const st = await page.evaluate(() => {
-      const s = (window as unknown as W).__game.scene.getScene('Stair');
-      return s.sys.isActive() && !s.finished ? (s.active ? s.active.sched.type : 'run') : null;
-    });
-    if (st === null) return;
-    if (st === 'bagTear') await page.waitForTimeout(1200);
-    else if (st !== 'run') {
-      await page.waitForTimeout(150);
-      await page.keyboard.press('Space');
-    } else {
-      await page.keyboard.press(foot);
-      foot = foot === 'KeyA' ? 'KeyD' : 'KeyA';
-      await page.waitForTimeout(100);
-    }
-  }
+/** Design-space point → CSS pixels on the page. */
+async function toCss(page: Page, x: number, yFromBottom: number) {
+  return page.evaluate(([dx, dy]) => {
+    const g = (window as unknown as W).__game;
+    const rect = g.canvas.getBoundingClientRect();
+    const k = rect.width / g.scale.width;
+    return { x: rect.left + dx * k, y: rect.top + (g.scale.height - dy) * k };
+  }, [x, yFromBottom] as const);
 }
 
-/** Find a throw that goes in (optionally only via a bounce) using the game's own physics, then throw it. */
-async function solveAndThrow(page: Page, requireBounce: boolean): Promise<boolean> {
-  return page.evaluate((needBounce) => {
-    const P = (window as unknown as W).__physics;
-    const s = (window as unknown as W).__game.scene.getScene('Throw');
-    const dt = 1 / 120;
-    for (let angle = 20; angle <= 75; angle += 1) {
-      for (let c = 0; c <= 1; c += 0.01) {
-        const v = P.launchVelocity(angle, P.powerFromCharge(c));
-        let b = { x: s.releaseX(), y: 918, vx: v.vx + s.chase.vx, vy: v.vy, bounces: 0 };
-        let t = s.truckTimeMs;
-        for (let i = 0; i < 900; i++) {
-          t += dt * 1000;
-          const shape = P.truckShape(P.truckRearX(t, s.truckStartX, s.cfg.truckSpeed), 1010, s.cfg.openingWidth);
-          const r = P.advanceBag(b, shape, P.truckSpeedAt(t, s.cfg.truckSpeed), 1010, dt);
-          if (r.kind === 'hit') {
-            if (needBounce && r.state.bounces === 0) break;
-            s.angleDeg = angle;
-            s.throwBag(P.powerFromCharge(c));
-            return true;
-          }
-          if (r.kind === 'miss') break;
-          b = r.state;
+/** A simple player: dodge obstacles, grab bags, throw whenever the game says it would go in. */
+async function startBot(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as W;
+    const r = w.__game.scene.getScene('Run');
+    const LOOK_AHEAD = 16;
+    const HAZARDS = ['scooter', 'cabinet', 'granny'];
+    w.__bot = window.setInterval(() => {
+      if (!r.running) return;
+      const s = r.state;
+      const x = s.truckX - s.gapM;
+      const ahead = s.items.filter((it: any) => !it.spent && it.x > x - 1 && it.x < x + LOOK_AHEAD);
+      const blocked = (lane: number) => ahead.some((it: any) => it.lane === lane && HAZARDS.includes(it.kind));
+      const hasBag = (lane: number) => ahead.some((it: any) => it.lane === lane && it.kind === 'bag');
+      const lanes = [r.targetLane, 0, -1, 1].filter((l: number) => !blocked(l));
+      const pick = lanes.find((l: number) => hasBag(l)) ?? lanes[0];
+      if (pick !== undefined) r.targetLane = pick;
+      if (s.bags === 0 || s.flight) return;
+      for (const lateral of [0, -0.4, 0.4, -0.8, 0.8]) {
+        const aim = { power: 0.5, lateral };
+        if (r.preview(aim).kind === 'hit') {
+          r.throwNow(aim);
+          return;
         }
       }
-    }
-    return false;
-  }, requireBounce);
+    }, 50);
+  });
 }
 
-test('menu renders with all buttons and no errors', async ({ page }) => {
+const stopBot = (page: Page) => page.evaluate(() => window.clearInterval((window as unknown as W).__bot));
+
+/** Push the truck to the edge of escaping so the run ends within a moment. */
+const letTruckEscape = (page: Page) =>
+  page.evaluate(() => {
+    const r = (window as unknown as W).__game.scene.getScene('Run');
+    r.state = { ...r.state, gapM: 31.95, surgeM: 0, bags: 0 };
+  });
+
+test('menu renders with no errors', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await waitForScene(page, 'Menu');
-  expect(await activeScene(page)).toBe('Menu');
+  expect(await game(page)).toBe('Menu');
   expect(errors).toEqual([]);
 });
 
 for (const difficulty of ['normal', 'hard', 'hell'] as const) {
-  test(`full successful run on ${difficulty}`, async ({ page }) => {
+  test(`a full run on ${difficulty}: dodge, pick up, deliver, then lose the truck`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await startRun(page, difficulty);
-    await runStairs(page);
-    await waitForScene(page, 'Throw');
-    await page.waitForFunction(() => !!(window as unknown as W).__physics);
-    // Solve for a hitting throw against the moving truck using the game's own physics.
-    const thrown = await solveAndThrow(page, false);
-    expect(thrown).toBe(true);
-    await waitForScene(page, 'Result');
-    const outcome = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-    expect(outcome.success).toBe(true);
-    expect(outcome.throwDistanceM).toBeGreaterThan(0);
-    const save = await page.evaluate(() => JSON.parse(localStorage.getItem('trash-truck-rush.save') ?? '{}'));
-    expect(save.stats.wins).toBe(1);
-    expect(save.best[difficulty].bestScore).toBeGreaterThan(0);
+    await startBot(page);
+    await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').state.delivered >= 3, null, { timeout: 40_000 });
+    await stopBot(page);
+    const mid = await runState(page);
+    expect(mid.score).toBeGreaterThan(300);
+    expect(mid.over).toBe(false);
+
+    await letTruckEscape(page);
+    await waitForScene(page, 'Result', 20_000);
+    const result = await page.evaluate(() => {
+      const s = (window as unknown as W).__game.scene.getScene('Result');
+      return { outcome: s.outcome, url: s.summary.challengeUrl, title: s.summary.title.id };
+    });
+    expect(result.outcome.delivered).toBeGreaterThanOrEqual(3);
+    expect(result.outcome.score).toBeGreaterThanOrEqual(Math.floor(mid.score));
+    expect(result.outcome.setup.difficulty).toBe(difficulty);
+    expect(result.url).toMatch(/\?challenge=2\.[nhx]\.[0-9a-z]+\.\d+\.\d+$/);
+    expect(result.title.length).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
 }
 
-test('missing all three bags ends with out_of_bags', async ({ page }) => {
+test('the truck gets away if you never throw, and retry goes straight back to the street', async ({ page }) => {
   await startRun(page, 'normal');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  for (let i = 0; i < 3; i++) {
-    await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Throw').canThrow());
-    // A flat, weak throw always lands short.
-    await page.evaluate(() => {
-      const s = (window as unknown as W).__game.scene.getScene('Throw');
-      s.angleDeg = 15;
-      s.throwBag(320);
-    });
+  const before = await runState(page);
+  await page.waitForTimeout(1500);
+  const after = await runState(page);
+  expect(after.gapM).toBeGreaterThan(before.gapM);
+  expect(after.score).toBeGreaterThan(before.score);
+
+  await letTruckEscape(page);
+  await waitForScene(page, 'Result', 20_000);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('trash-truck-rush.save') ?? '{}'));
+  expect(saved.version).toBe(2);
+  expect(saved.stats.plays).toBe(1);
+
+  await page.waitForTimeout(900); // retry key is armed late
+  await page.keyboard.press('Enter');
+  await waitForScene(page, 'Run');
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').running, null, { timeout: 10_000 });
+  const fresh = await runState(page);
+  expect(fresh.delivered).toBe(0);
+  expect(fresh.gapM).toBeLessThan(15);
+});
+
+test('touch: lane buttons steer, a tap wastes nothing, a swipe up throws a bag', async ({ page }) => {
+  await startRun(page, 'normal');
+  const right = await toCss(page, 22 + 150 + 14 + 75, 110);
+  const left = await toCss(page, 22 + 75, 110);
+  await page.touchscreen.tap(right.x, right.y);
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 1, null, { timeout: 3000 });
+  await page.touchscreen.tap(left.x, left.y);
+  await page.touchscreen.tap(left.x, left.y);
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === -1, null, { timeout: 3000 });
+
+  const mid = await toCss(page, 400, 500);
+  const bags = (await runState(page)).bags;
+  await page.touchscreen.tap(mid.x, mid.y);
+  await page.waitForTimeout(200);
+  expect((await runState(page)).throws).toBe(0);
+
+  // Swipe up with a real touch sequence.
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: string, y: number | null) =>
+    cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: y === null ? [] : [{ x: mid.x, y, id: 1 }] });
+  await touch('touchStart', mid.y);
+  for (let i = 1; i <= 8; i++) {
+    await touch('touchMove', mid.y - i * 10);
+    await page.waitForTimeout(20);
   }
-  await waitForScene(page, 'Result');
-  const o = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-  expect(o.success).toBe(false);
-  expect(o.failReason).toBe('out_of_bags');
-  expect(o.attemptsUsed).toBe(3);
+  const aiming = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Run').aim);
+  expect(aiming).not.toBeNull();
+  expect(aiming.power).toBeGreaterThan(0);
+  await touch('touchEnd', null);
+  await page.waitForTimeout(150);
+  const thrown = await runState(page);
+  expect(thrown.throws).toBe(1);
+  expect(thrown.bags).toBeLessThanOrEqual(bags);
 });
 
-test('running out of time on the stairs fails cleanly and retry restarts', async ({ page }) => {
-  await startRun(page, 'hard');
-  await page.evaluate(() => {
-    const s = (window as unknown as W).__game.scene.getScene('Stair');
-    s.clock = { ...s.clock, penaltyMs: s.clock.totalMs };
-  });
-  await waitForScene(page, 'Result');
-  const o = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-  expect(o.failReason).toBe('stairs_timeout');
-  // A press right away is ignored (a key held from gameplay must not skip results)…
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(100);
-  expect(await activeScene(page)).toBe('Result');
-  // …but works once armed.
-  await page.waitForTimeout(900);
-  await page.keyboard.press('Enter');
-  await waitForScene(page, 'Intro');
-  await page.waitForTimeout(500);
-  await page.keyboard.press('Space');
-  await page.waitForFunction(() => {
-    const s = (window as unknown as W).__game.scene.getScene('Stair');
-    return s.sys.isActive() && s.runner.progress === 0 && s.failedEvents.length === 0;
-  });
+test('keyboard: A/D change lanes and holding Space then releasing throws', async ({ page }) => {
+  await startRun(page, 'normal');
+  await page.keyboard.press('KeyD');
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 1, null, { timeout: 3000 });
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 0, null, { timeout: 3000 });
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(350);
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(150);
+  expect((await runState(page)).throws).toBe(1);
 });
 
-test('challenge link locks difficulty and seed', async ({ page }) => {
-  await page.goto('/?challenge=1.x.abc123.2850.168');
+test('challenge link locks difficulty and seed, and the result compares with the friend', async ({ page }) => {
+  await page.goto('/?challenge=2.x.abc123.2850.168');
   await waitForScene(page, 'Menu');
-  const panel = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel !== null);
-  expect(panel).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel !== null)).toBe(true);
   await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').startGame());
   await waitForScene(page, 'Intro');
   const setup = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Intro').setup);
   expect(setup.difficulty).toBe('hell');
   expect(setup.seed).toBe(parseInt('abc123', 36));
+  expect(setup.challenge.targetScore).toBe(2850);
 });
 
-test('tampered challenge links are ignored', async ({ page }) => {
-  await page.goto('/?challenge=1.h.%3Cscript%3E.99999999.1');
-  await waitForScene(page, 'Menu');
-  const panel = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel);
-  expect(panel).toBeNull();
+test('tampered and old-version challenge links are ignored', async ({ page }) => {
+  for (const code of ['2.h.%3Cscript%3E.99999999.1', '1.h.abc123.2850.168']) {
+    await page.goto(`/?challenge=${code}`);
+    await waitForScene(page, 'Menu');
+    expect(await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel)).toBeNull();
+  }
 });
 
 test('game still works when localStorage is blocked', async ({ page }) => {
@@ -176,19 +212,10 @@ test('game still works when localStorage is blocked', async ({ page }) => {
   });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto('/');
-  await waitForScene(page, 'Menu');
-  expect(errors).toEqual([]);
-});
-
-test('mashing the action key before an event locks it out briefly', async ({ page }) => {
   await startRun(page, 'normal');
-  const locked = await page.evaluate(() => {
-    const s = (window as unknown as W).__game.scene.getScene('Stair');
-    s.onAction(); // no event active → lockout
-    return s.actionLockUntil > s.now;
-  });
-  expect(locked).toBe(true);
+  await letTruckEscape(page);
+  await waitForScene(page, 'Result', 20_000);
+  expect(errors).toEqual([]);
 });
 
 test('Threads fallback reports opened, not failed, when a tab opens', async ({ page }) => {
@@ -203,128 +230,4 @@ test('Threads fallback reports opened, not failed, when a tab opens', async ({ p
   });
   expect(result.r).toBe('opened_threads');
   expect(result.url).toContain('threads.net/intent/post?text=hello');
-});
-
-test('a bank shot off the truck still goes in and earns the bounce bonus', async ({ page }) => {
-  await startRun(page, 'normal');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  await page.waitForFunction(() => !!(window as unknown as W).__physics);
-  expect(await solveAndThrow(page, true)).toBe(true);
-  await waitForScene(page, 'Result');
-  const o = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-  expect(o.success).toBe(true);
-  expect(o.bounces).toBeGreaterThan(0);
-});
-
-test('holding 追 chases the truck, drains stamina and stays behind the truck', async ({ page }) => {
-  await startRun(page, 'normal');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  // Let the truck pull away first; at the start it is parked right in front of you.
-  await page.waitForTimeout(3500);
-  const x0 = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Throw').chase.x);
-  await page.keyboard.down('KeyD');
-  await page.waitForTimeout(1500);
-  const mid = await page.evaluate(() => {
-    const s = (window as unknown as W).__game.scene.getScene('Throw');
-    return { x: s.chase.x, stamina: s.chase.stamina, vx: s.chase.vx, truckRear: s.truck.x };
-  });
-  await page.keyboard.up('KeyD');
-  expect(mid.x).toBeGreaterThan(x0 + 60);
-  expect(mid.stamina).toBeLessThan(100);
-  expect(mid.x).toBeLessThanOrEqual(mid.truckRear - 70 + 1);
-  // A throw on the run carries the runner's speed.
-  await page.waitForFunction(() => !!(window as unknown as W).__physics);
-  expect(await solveAndThrow(page, false)).toBe(true);
-  await waitForScene(page, 'Result');
-  const o = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-  expect(o.success).toBe(true);
-});
-
-/** HUD coordinates are canvas coordinates; convert them to page pixels. */
-async function hudToPage(page: Page, x: number, fromBottom: number | null, y = 0): Promise<[number, number]> {
-  return page.evaluate(([gx, bottom, gy]) => {
-    const g = (window as unknown as W).__game;
-    const r = g.canvas.getBoundingClientRect();
-    const k = r.width / 720;
-    const yy = bottom === null ? (gy as number) : g.scale.height - (bottom as number);
-    return [r.left + (gx as number) * k, r.top + yy * k] as [number, number];
-  }, [x, fromBottom, y]);
-}
-
-const touchPoint = (id: number, x: number, y: number) => ({ x, y, id, radiusX: 8, radiusY: 8, force: 1 });
-
-test('two thumbs: hold 追 with the left, pull the slingshot back and release with the right', async ({ page, context }) => {
-  await startRun(page, 'normal');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  await page.waitForTimeout(2600); // let the truck pull away so there is room to run
-  const [rx, ry] = await hudToPage(page, 136, 110);
-  const [sx, sy] = await hudToPage(page, 500, null, 600);
-  const [ex, ey] = await hudToPage(page, 380, null, 720);
-  const cdp = await context.newCDPSession(page);
-  const x0 = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Throw').chase.x);
-
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, rx, ry)] });
-  await page.waitForTimeout(300);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, rx, ry), touchPoint(2, sx, sy)] });
-  for (let i = 1; i <= 6; i++) {
-    const t = i / 6;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [touchPoint(1, rx, ry), touchPoint(2, sx + (ex - sx) * t, sy + (ey - sy) * t)],
-    });
-    await page.waitForTimeout(50);
-  }
-  const mid = await page.evaluate(() => {
-    const s = (window as unknown as W).__game.scene.getScene('Throw');
-    return { x: s.chase.x, angle: s.angleDeg, charging: s.charging, ratio: s.chargeRatio };
-  });
-  expect(mid.x).toBeGreaterThan(x0 + 20); // left thumb is running
-  expect(mid.angle).toBeCloseTo(45, 0); // pulled back and down equally → 45° up
-  expect(mid.ratio).toBeGreaterThan(0.4);
-  expect(mid.charging).toBe(true);
-
-  // Lift only the right thumb → the bag is thrown while the left keeps running.
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [touchPoint(2, ex, ey)] });
-  await page.waitForTimeout(100);
-  const after = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Throw').attempts);
-  expect(after).toBe(1);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [touchPoint(1, rx, ry)] });
-});
-
-test('a tap without pulling back does not waste a bag', async ({ page, context }) => {
-  await startRun(page, 'normal');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  await page.waitForTimeout(600);
-  const [sx, sy] = await hudToPage(page, 500, null, 600);
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint(1, sx, sy)] });
-  await page.waitForTimeout(150);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [touchPoint(1, sx, sy)] });
-  await page.waitForTimeout(150);
-  const s = await page.evaluate(() => {
-    const t = (window as unknown as W).__game.scene.getScene('Throw');
-    return { attempts: t.attempts, charging: t.charging };
-  });
-  expect(s).toEqual({ attempts: 0, charging: false });
-});
-
-test('the street scrolls with the chase, and standing still lets the truck get away', async ({ page }) => {
-  await startRun(page, 'hell');
-  await runStairs(page);
-  await waitForScene(page, 'Throw');
-  await page.waitForTimeout(3200);
-  await page.keyboard.down('KeyD');
-  await page.waitForTimeout(1600);
-  await page.keyboard.up('KeyD');
-  const scrollX = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Throw').cameras.main.scrollX);
-  expect(scrollX).toBeGreaterThan(40);
-  await waitForScene(page, 'Result', 30_000);
-  const o = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Result').outcome);
-  expect(o.failReason).toBe('truck_left');
-  const hudStillRunning = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('ThrowHud').sys.isActive());
-  expect(hudStillRunning).toBe(false);
 });

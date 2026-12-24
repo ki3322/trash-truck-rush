@@ -1,15 +1,15 @@
 import Phaser from 'phaser';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { DIFFICULTY_CONFIG } from '../config/difficultyConfig';
-import { FAIL_REASON_TEXT, MISS_TEXT, failLine, successLine } from '../config/texts';
+import { RESULT_HEADLINES, resultLine } from '../config/texts';
 import { Player } from '../objects/Player';
 import { track } from '../systems/AnalyticsSystem';
 import { audio } from '../systems/AudioSystem';
 import { buildChallengeUrl } from '../systems/ChallengeSystem';
 import { gameFlow } from '../systems/GameFlow';
 import { canvasToBlob, renderShareCanvas } from '../systems/ShareImage';
-import { buildShareText, copyText, downloadBlob, formatSeconds, shareToThreads, type ShareSummary } from '../systems/ShareSystem';
-import { computeScore, starsFor, type ScoreBreakdown } from '../systems/ScoreSystem';
+import { buildShareText, copyText, downloadBlob, shareToThreads, type ShareSummary } from '../systems/ShareSystem';
+import { starsFor } from '../run/model';
 import { applyOutcome } from '../systems/StorageSystem';
 import { getTitle } from '../systems/TitleSystem';
 import { gameBaseUrl, getSave, updateSave } from '../state';
@@ -23,7 +23,7 @@ import { randomSeed } from '../utils/rng';
 
 const MAX_STARS = 3;
 /** Score card geometry (design px). */
-const CARD = { top: 452, height: 408, rowHeight: 32, rowHeightTight: 30 } as const;
+const CARD = { top: 452, height: 408, rowHeight: 38 } as const;
 
 export class ResultScene extends Phaser.Scene {
   private outcome!: RunOutcome;
@@ -45,49 +45,47 @@ export class ResultScene extends Phaser.Scene {
   create(): void {
     const o = this.outcome;
     const { width: W, height: H } = GAME_CONFIG;
-    const score = computeScore(o);
+    const stars = starsFor(o.score);
+    const good = stars > 0;
     const title = getTitle(o);
-    const line = o.success ? successLine(Math.random) : failLine(o, Math.random);
+    const line = resultLine(stars, Math.random);
     const prevBest = getSave().best[o.setup.difficulty].bestScore;
-    updateSave((s) => applyOutcome(s, o, score.total));
+    updateSave((s) => applyOutcome(s, o));
     const challengeUrl = buildChallengeUrl(gameBaseUrl(), {
       version: GAME_CONFIG.version,
       difficulty: o.setup.difficulty,
       seed: o.setup.seed,
-      targetScore: score.total,
-      targetTimeSec: o.stair.reachedGround ? o.stair.stairTimeSec : null,
+      targetScore: o.score,
+      targetTimeSec: o.durationSec,
     });
-    this.summary = { outcome: o, score: score.total, title, line, challengeUrl };
-    this.trackOutcome(score.total);
+    this.summary = { outcome: o, score: o.score, title, line, challengeUrl };
+    this.trackOutcome();
     void this.prepareImage();
 
-    // Background
     const bg = this.add.graphics();
-    const [c1, c2] = o.success ? [0xffe680, 0xff9f43] : [0xcfd8e8, 0x7d8fb3];
+    const [c1, c2] = good ? [0xffe680, 0xff9f43] : [0xcfd8e8, 0x7d8fb3];
     bg.fillGradientStyle(c1, c1, c2, c2, 1);
     bg.fillRect(0, 0, W, H);
     centerView(this);
     fillViewExtents(this, c1, c2);
 
-    this.add.text(W / 2, topY(78), o.success ? '成功上車！🎉' : '失敗了…😭', { ...TEXT.title, fontSize: '80px' }).setOrigin(0.5);
-    const sub = o.success
-      ? `${DIFFICULTY_CONFIG[o.setup.difficulty].label}模式・${o.perfect ? '完美命中！' : `第 ${o.attemptsUsed} 袋命中`}`
-      : `${FAIL_REASON_TEXT[o.failReason ?? 'throw_timeout']}${o.lastMiss && o.failReason === 'out_of_bags' ? `（${MISS_TEXT[o.lastMiss]}）` : ''}`;
+    this.add.text(W / 2, topY(78), RESULT_HEADLINES[stars], { ...TEXT.title, fontSize: '72px' }).setOrigin(0.5);
+    const sub = `${DIFFICULTY_CONFIG[o.setup.difficulty].label}模式・追了 ${o.distanceM} 公尺・撐了 ${Math.round(o.durationSec)} 秒`;
     this.add.text(W / 2, topY(150), sub, { ...TEXT.body, fontSize: '28px', fontStyle: '800' }).setOrigin(0.5);
 
-    this.drawStars(starsFor(o.success, score.total));
-    this.player = new Player(this, 112, 430, 1.25).setPose(o.success ? 'cheer' : 'cry');
+    this.drawStars(stars);
+    this.player = new Player(this, 112, 430, 1.25).setPose(good ? 'cheer' : 'cry');
 
-    const titleColor = o.success ? '#e85d04' : '#3d5a80';
+    const titleColor = good ? '#e85d04' : '#3d5a80';
     this.add.text(430, 290, `${title.emoji} ${title.name}`, { ...TEXT.h2, fontSize: '42px', color: titleColor, align: 'center', wordWrap: { width: 480, useAdvancedWrap: true } }).setOrigin(0.5);
     this.add.text(430, 336, title.description, { ...TEXT.small, fontSize: '22px' }).setOrigin(0.5);
     this.add
       .text(430, 392, `「${line}」`, { fontFamily: FONT_FAMILY, fontSize: '26px', fontStyle: '900', color: '#c1121f', align: 'center', wordWrap: { width: 460, useAdvancedWrap: true } })
       .setOrigin(0.5);
 
-    this.drawCard(score, score.total > prevBest);
+    this.drawCard(o.score > prevBest, prevBest);
     this.buildButtons();
-    if (o.success) audio.play('success');
+    if (good) audio.play('success');
   }
 
   /** Three stars under the headline; earned ones pop in one after another. */
@@ -104,7 +102,7 @@ export class ResultScene extends Phaser.Scene {
     }
   }
 
-  private drawCard(score: ScoreBreakdown, newRecord: boolean): void {
+  private drawCard(newRecord: boolean, prevBest: number): void {
     const o = this.outcome;
     const { width: W } = GAME_CONFIG;
     const top = CARD.top;
@@ -116,33 +114,30 @@ export class ResultScene extends Phaser.Scene {
     g.lineStyle(5, COLORS.ink, 1);
     g.strokeRoundedRect(40, top, W - 80, CARD.height, 26);
 
-    const start = DIFFICULTY_CONFIG[o.setup.difficulty].startFloor;
-    const stats = [
-      o.stair.reachedGround ? `${start}F → 1F ✅` : `${start}F → ${o.stair.floorReached}F`,
-      o.stair.reachedGround ? `下樓 ${formatSeconds(o.stair.stairTimeSec)}` : '沒下到一樓',
-      ...(o.success && o.throwDistanceM !== null ? [`投擲 ${o.throwDistanceM.toFixed(1)} 公尺`] : []),
-    ];
-    this.add.text(W / 2, top + 22, stats.join('・'), { ...TEXT.small, fontSize: '24px', fontStyle: '800', color: '#6b5a3a' }).setOrigin(0.5, 0);
-
     const ch = o.setup.challenge;
-    if (ch) {
-      const beat = score.total > ch.targetScore;
-      const target = ch.targetScore.toLocaleString('zh-TW');
-      this.add
-        .text(W / 2, top + 58, beat ? `🏅 挑戰成功！贏過朋友的 ${target} 分` : `挑戰失敗…朋友 ${target} 分`, {
-          fontFamily: FONT_FAMILY, fontSize: '24px', fontStyle: '900', color: beat ? '#2a9d8f' : '#c1121f',
-        })
-        .setOrigin(0.5, 0);
-    }
+    const target = ch ? ch.targetScore.toLocaleString('zh-TW') : '';
+    const beat = ch !== null && o.score > ch.targetScore;
+    const headline = ch
+      ? beat ? `🏅 挑戰成功！贏過朋友的 ${target} 分` : `挑戰失敗…朋友 ${target} 分`
+      : newRecord || prevBest <= 0 ? '這一趟的成績' : `離最高分還差 ${(prevBest - o.score).toLocaleString('zh-TW')} 分`;
+    this.add
+      .text(W / 2, top + 22, headline, { fontFamily: FONT_FAMILY, fontSize: '24px', fontStyle: '900', color: ch ? (beat ? '#2a9d8f' : '#c1121f') : '#6b5a3a' })
+      .setOrigin(0.5, 0);
 
-    // One row per score line, so it is clear where the points came from.
-    const rowsTop = top + (ch ? 98 : 70);
-    score.lines.forEach((l, i) => {
-      const y = rowsTop + i * (ch ? CARD.rowHeightTight : CARD.rowHeight);
-      this.add.text(80, y, l.label, { ...TEXT.small, fontSize: '24px', fontStyle: '700' });
-      this.add.text(W - 80, y, `+${l.points.toLocaleString('zh-TW')}`, { ...TEXT.small, fontSize: '24px', fontStyle: '900', color: '#e85d04' }).setOrigin(1, 0);
+    const accuracy = o.throws > 0 ? `${Math.round((o.delivered / o.throws) * 100)}%` : '—';
+    const rows: readonly (readonly [string, string])[] = [
+      ['🗑️ 丟進垃圾車', `${o.delivered} 袋（命中率 ${accuracy}）`],
+      ['✨ 完美命中', `${o.perfects} 次`],
+      ['🔥 最高連中', `${o.maxCombo} 袋`],
+      ['🎯 最遠命中', o.longestShotM > 0 ? `${o.longestShotM.toFixed(1)} 公尺` : '—'],
+      ['🎱 反彈進車', `${o.bankShots} 次`],
+      ['💥 撞到東西', `${o.stumbles} 次`],
+    ];
+    rows.forEach(([label, value], i) => {
+      const y = top + 68 + i * CARD.rowHeight;
+      this.add.text(80, y, label, { ...TEXT.small, fontSize: '24px', fontStyle: '700' });
+      this.add.text(W - 80, y, value, { ...TEXT.small, fontSize: '24px', fontStyle: '900', color: '#e85d04' }).setOrigin(1, 0);
     });
-    if (score.lines.length === 0) this.add.text(W / 2, rowsTop + 20, '這次沒有拿到分數…', { ...TEXT.small, fontSize: '24px', color: '#6b5a3a' }).setOrigin(0.5, 0);
 
     const totalY = top + CARD.height - 92;
     g.lineStyle(3, COLORS.ink, 0.25);
@@ -153,13 +148,13 @@ export class ResultScene extends Phaser.Scene {
       .setOrigin(1, 0);
     this.tweens.addCounter({
       from: 0,
-      to: score.total,
+      to: o.score,
       duration: 900,
       ease: 'Cubic.easeOut',
       onUpdate: (tw) => scoreText.setText(Math.round(tw.getValue() ?? 0).toLocaleString('zh-TW')),
     });
 
-    if (newRecord && score.total > 0) {
+    if (newRecord && o.score > 0) {
       const badge = this.add
         .text(W - 110, top - 10, '新紀錄！', { fontFamily: FONT_FAMILY, fontSize: '26px', fontStyle: '900', color: '#ffffff', backgroundColor: '#e63946', padding: { x: 12, y: 6 } })
         .setOrigin(0.5)
@@ -171,25 +166,24 @@ export class ResultScene extends Phaser.Scene {
   private buildButtons(): void {
     const { width: W } = GAME_CONFIG;
     const o = this.outcome;
-    new Button(this, W / 2, bottomY(920), { width: 520, height: 100, label: '再倒一次', fontSize: 42, fill: COLORS.orange, onClick: () => this.retry() });
+    new Button(this, W / 2, bottomY(920), { width: 520, height: 100, label: '再追一次', fontSize: 42, fill: COLORS.orange, onClick: () => this.retry() });
     new Button(this, W / 2, bottomY(1030), {
-      width: 520, height: 90, label: o.success ? '分享 Threads' : '分享我的慘況', fontSize: 34, fill: COLORS.ink, textColor: '#ffffff',
+      width: 520, height: 90, label: starsFor(o.score) > 0 ? '分享 Threads' : '分享我的慘況', fontSize: 34, fill: COLORS.ink, textColor: '#ffffff',
       onClick: () => void this.share(),
     });
     new Button(this, W / 2 - 135, bottomY(1135), { width: 250, height: 80, label: '下載成績圖片', fontSize: 26, fill: COLORS.white, onClick: () => void this.download() });
     new Button(this, W / 2 + 135, bottomY(1135), { width: 250, height: 80, label: '複製挑戰連結', fontSize: 26, fill: COLORS.white, onClick: () => void this.copyLink() });
     new Button(this, W / 2, bottomY(1225), { width: 250, height: 70, label: '回首頁', fontSize: 26, fill: 0xd8d0bd, onClick: () => this.home() });
-    // Armed late so a Space still held from the throw can't skip the results.
+    // Armed late so a Space still held from the last throw can't skip the results.
     onKey(this, 'keydown-ENTER', () => this.retry(), 800);
     onKey(this, 'keydown-SPACE', () => this.retry(), 800);
   }
 
-  private trackOutcome(score: number): void {
+  private trackOutcome(): void {
     const o = this.outcome;
-    const params = { difficulty: o.setup.difficulty, score, stair_time: o.stair.stairTimeSec };
-    if (o.success) track('game_complete', { ...params, distance: o.throwDistanceM ?? 0, perfect: o.perfect });
-    else track('game_fail', { ...params, reason: o.failReason ?? 'unknown' });
-    if (o.setup.challenge) track('challenge_complete', { difficulty: o.setup.difficulty, beat: score > o.setup.challenge.targetScore });
+    const params = { difficulty: o.setup.difficulty, score: o.score, delivered: o.delivered, distance: o.distanceM, max_combo: o.maxCombo };
+    track(o.delivered > 0 ? 'game_complete' : 'game_fail', params);
+    if (o.setup.challenge) track('challenge_complete', { difficulty: o.setup.difficulty, beat: o.score > o.setup.challenge.targetScore });
   }
 
   private async prepareImage(): Promise<Blob | null> {
@@ -209,7 +203,7 @@ export class ResultScene extends Phaser.Scene {
     const copied = copyText(text);
     // Use the pre-rendered image so the share call stays inside the tap gesture.
     const result = await shareToThreads(text, this.imageBlob);
-    track('share_result', { method: result, success: this.outcome.success });
+    track('share_result', { method: result, score: this.outcome.score });
     if (result === 'opened_threads') {
       toast(this, (await copied) ? '已開啟 Threads，文案也複製好了！\n圖片可用「下載成績圖片」附上' : '已開啟 Threads！圖片可用「下載成績圖片」附上');
     } else if (result === 'failed') {
@@ -234,7 +228,7 @@ export class ResultScene extends Phaser.Scene {
   }
 
   private retry(): void {
-    if (this.leaving || !gameFlow.go('intro')) return;
+    if (this.leaving || !gameFlow.go('run')) return;
     this.leaving = true;
     const o = this.outcome;
     track('retry_game', { difficulty: o.setup.difficulty });
@@ -243,7 +237,7 @@ export class ResultScene extends Phaser.Scene {
       seed: o.setup.challenge ? o.setup.challenge.seed : randomSeed(),
       challenge: o.setup.challenge,
     };
-    this.scene.start('Intro', setup);
+    this.scene.start('Run', setup);
   }
 
   private home(): void {

@@ -5,9 +5,7 @@ import { VIEW } from './ui/view';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { IntroScene } from './scenes/IntroScene';
-import { StairScene } from './scenes/StairScene';
-import { ThrowScene } from './scenes/ThrowScene';
-import { ThrowHudScene } from './scenes/ThrowHudScene';
+import { RunScene } from './scenes/RunScene';
 import { ResultScene } from './scenes/ResultScene';
 import { initAnalytics, track } from './systems/AnalyticsSystem';
 import { audio } from './systems/AudioSystem';
@@ -34,7 +32,8 @@ document.addEventListener('pointerdown', () => audio.unlock(), { passive: true }
 const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
-  backgroundColor: '#2d1b00',
+  // Transparent so the Three.js layer underneath shows through during the run.
+  transparent: true,
   width: GAME_CONFIG.width,
   height: VIEW.height,
   scale: {
@@ -43,12 +42,11 @@ const game = new Phaser.Game({
   },
   input: { activePointers: 3 },
   render: { antialias: true, roundPixels: false },
-  scene: [BootScene, MenuScene, IntroScene, StairScene, ThrowScene, ThrowHudScene, ResultScene],
+  scene: [BootScene, MenuScene, IntroScene, RunScene, ResultScene],
 });
 
 // Expose for automated playtesting in development only.
 if (import.meta.env.DEV) {
   const w = window as unknown as Record<string, unknown>;
   w.__game = game;
-  void import('./utils/physics').then((m) => (w.__physics = m));
 }

@@ -1,7 +1,7 @@
 import { DIFFICULTY_CONFIG } from '../config/difficultyConfig';
 import { FONT_FAMILY } from '../ui/theme';
 import type { ShareSummary } from './ShareSystem';
-import { formatSeconds } from './ShareSystem';
+import { starsFor } from '../run/model';
 
 const SIZE = 1080;
 
@@ -54,10 +54,11 @@ export function renderShareCanvas(s: ShareSummary): HTMLCanvasElement {
   if (!ctx) return canvas;
   const o = s.outcome;
   const diff = DIFFICULTY_CONFIG[o.setup.difficulty];
+  const good = starsFor(o.score) > 0;
 
   const bg = ctx.createLinearGradient(0, 0, 0, SIZE);
-  bg.addColorStop(0, o.success ? '#ffe680' : '#cfd8e8');
-  bg.addColorStop(1, o.success ? '#ff9f43' : '#7d8fb3');
+  bg.addColorStop(0, good ? '#ffe680' : '#cfd8e8');
+  bg.addColorStop(1, good ? '#ff9f43' : '#7d8fb3');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, SIZE, SIZE);
 
@@ -86,21 +87,21 @@ export function renderShareCanvas(s: ShareSummary): HTMLCanvasElement {
   ctx.strokeStyle = '#2d1b00';
   ctx.stroke();
 
-  ctx.fillStyle = o.success ? '#e85d04' : '#3d5a80';
+  ctx.fillStyle = good ? '#e85d04' : '#3d5a80';
   ctx.font = `900 76px ${FONT_FAMILY}`;
   ctx.fillText(`${s.title.emoji} ${s.title.name}`, SIZE / 2, 350);
 
   ctx.fillStyle = '#2d1b00';
   ctx.font = `800 50px ${FONT_FAMILY}`;
   ctx.fillText(
-    o.success ? `我從 ${diff.startFloor} 樓衝下來！成功上車！` : `我從 ${diff.startFloor} 樓衝下來…失敗了`,
+    o.delivered > 0 ? `我追著垃圾車丟進 ${o.delivered} 袋垃圾！` : '我追著垃圾車…一袋都沒進',
     SIZE / 2,
     440,
   );
 
   const rows: [string, string][] = [
-    ['下樓時間', o.stair.reachedGround ? formatSeconds(o.stair.stairTimeSec) : '沒下到一樓'],
-    ['投擲距離', o.success && o.throwDistanceM !== null ? `${o.throwDistanceM.toFixed(1)} 公尺` : '—'],
+    ['追車距離', `${o.distanceM} 公尺`],
+    ['最高連中', `${o.maxCombo} 袋`],
     ['最終得分', s.score.toLocaleString('zh-TW')],
   ];
   ctx.font = `700 46px ${FONT_FAMILY}`;

@@ -4,68 +4,56 @@ export interface DifficultySettings {
   readonly label: string;
   readonly code: string;
   readonly description: string;
-  readonly startFloor: number;
-  readonly durationSec: number;
-  readonly eventCount: number;
-  readonly eventWindowMs: number;
-  readonly truckSpeed: number;
+  /** Truck speed at the start and its cap (m/s). */
+  readonly startSpeed: number;
+  readonly maxSpeed: number;
+  /** Speed gained per second of play. */
+  readonly accel: number;
+  /** How fast the truck pulls away on its own, at the start and per minute of play (m/s). */
+  readonly lagMps: number;
+  readonly lagGrowthPerMin: number;
+  /** Item generator starts this many levels in. */
+  readonly startLevel: number;
+  /** Hopper opening length along the truck (px at pxPerMeter). */
   readonly openingWidth: number;
-  readonly bags: number;
-  readonly truckStartM: number;
-  /** Extra metres the truck has driven per second of stair time beyond fastStairSec. */
-  readonly latenessMPerSec: number;
-  readonly fastStairSec: number;
-  readonly godStairSec: number;
 }
 
 export const DIFFICULTY_CONFIG: Readonly<Record<Difficulty, DifficultySettings>> = {
   normal: {
     label: '普通',
     code: 'n',
-    description: '從 3 樓出發・垃圾車慢・投入口大',
-    startFloor: 3,
-    durationSec: 45,
-    eventCount: 1,
-    eventWindowMs: 2000,
-    truckSpeed: 45,
+    description: '垃圾車慢慢開・投入口大',
+    startSpeed: 7,
+    maxSpeed: 12,
+    accel: 0.05,
+    lagMps: 0.45,
+    lagGrowthPerMin: 0.35,
+    startLevel: 0,
     openingWidth: 120,
-    bags: 3,
-    truckStartM: 3,
-    latenessMPerSec: 0.15,
-    fastStairSec: 8,
-    godStairSec: 6.5,
   },
   hard: {
     label: '困難',
     code: 'h',
-    description: '從 5 樓出發・垃圾車快・投入口中',
-    startFloor: 5,
-    durationSec: 42,
-    eventCount: 2,
-    eventWindowMs: 1600,
-    truckSpeed: 65,
-    openingWidth: 92,
-    bags: 3,
-    truckStartM: 3.5,
-    latenessMPerSec: 0.2,
-    fastStairSec: 15,
-    godStairSec: 12.5,
+    description: '垃圾車快・障礙多',
+    startSpeed: 8.5,
+    maxSpeed: 14,
+    accel: 0.07,
+    lagMps: 0.65,
+    lagGrowthPerMin: 0.45,
+    startLevel: 2,
+    openingWidth: 96,
   },
   hell: {
     label: '地獄',
     code: 'x',
-    description: '從 6 樓出發・垃圾車飆・投入口小',
-    startFloor: 6,
-    durationSec: 40,
-    eventCount: 3,
-    eventWindowMs: 1300,
-    truckSpeed: 85,
-    openingWidth: 70,
-    bags: 3,
-    truckStartM: 4,
-    latenessMPerSec: 0.25,
-    fastStairSec: 19,
-    godStairSec: 16,
+    description: '垃圾車狂飆・投入口小',
+    startSpeed: 10,
+    maxSpeed: 16,
+    accel: 0.09,
+    lagMps: 0.9,
+    lagGrowthPerMin: 0.55,
+    startLevel: 4,
+    openingWidth: 76,
   },
 };
 

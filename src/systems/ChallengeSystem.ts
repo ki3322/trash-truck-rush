@@ -5,16 +5,17 @@ import type { Challenge } from '../types';
 
 /**
  * Challenge links encode only what is needed to replay a friend's layout:
- * `v.difficulty.seed36.score.timeDeciseconds` (e.g. `1.h.1z141z3.2850.168`).
+ * `v.difficulty.seed36.score.timeDeciseconds` (e.g. `2.h.1z141z3.2850.168`),
+ * where the time is how long the friend kept up with the truck.
  * This is a fun feature, not anti-cheat: values are range-checked but trusted
  * only for display.
  */
 
 export const MAX_CHALLENGE_LENGTH = 40;
-export const MAX_SCORE = 20000;
-export const MAX_TIME_DS = 6000;
+export const MAX_SCORE = 999999;
+export const MAX_TIME_DS = 36000;
 
-const PATTERN = /^(\d{1,2})\.([a-z])\.([0-9a-z]{1,7})\.(\d{1,5})\.(\d{1,4})$/;
+const PATTERN = /^(\d{1,2})\.([a-z])\.([0-9a-z]{1,7})\.(\d{1,6})\.(\d{1,5})$/;
 
 const challengeSchema = z.object({
   version: z.literal(GAME_CONFIG.version),
@@ -64,8 +65,8 @@ export function buildChallengeUrl(baseUrl: string, c: Challenge): string {
 }
 
 export function challengeHeadline(c: Challenge): string {
-  const floor = DIFFICULTY_CONFIG[c.difficulty].startFloor;
+  const score = c.targetScore.toLocaleString('zh-TW');
   return c.targetTimeSec !== null
-    ? `你的朋友從 ${floor} 樓衝下來，只花了 ${c.targetTimeSec.toFixed(1)} 秒！`
-    : `你的朋友從 ${floor} 樓出發，拿到 ${c.targetScore.toLocaleString('zh-TW')} 分！`;
+    ? `你的朋友追了垃圾車 ${Math.round(c.targetTimeSec)} 秒，拿到 ${score} 分！`
+    : `你的朋友追垃圾車拿到 ${score} 分！`;
 }

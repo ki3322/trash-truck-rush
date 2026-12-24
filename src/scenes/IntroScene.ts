@@ -34,7 +34,6 @@ export class IntroScene extends Phaser.Scene {
 
   create(): void {
     const { width: W, height: H } = GAME_CONFIG;
-    const floor = DIFFICULTY_CONFIG[this.setup.difficulty].startFloor;
     centerView(this);
     fillViewExtents(this, 0xf3e7c9, 0xb08968);
     const g = this.add.graphics();
@@ -65,7 +64,7 @@ export class IntroScene extends Phaser.Scene {
     const bagG = this.add.graphics();
     drawBag(bagG, 560, 1010, 1.6);
 
-    this.add.text(W / 2, topY(90), `${floor} 樓・晚上 7:58`, { ...TEXT.h2, fontSize: '40px' }).setOrigin(0.5);
+    this.add.text(W / 2, topY(90), `晚上 7:58・${DIFFICULTY_CONFIG[this.setup.difficulty].label}模式`, { ...TEXT.h2, fontSize: '40px' }).setOrigin(0.5);
 
     this.player = new Player(this, 250, 860, 1.3).setPose('phone').setBagVisible(false);
     const phone = this.add.rectangle(290, 735, 22, 36, 0x222222).setStrokeStyle(3, 0x7fd0ff);
@@ -124,8 +123,8 @@ export class IntroScene extends Phaser.Scene {
     if (this.leaving) return;
     this.leaving = true;
     audio.unlock();
-    if (!gameFlow.go('stairs')) return;
-    this.scene.start('Stair', this.setup);
+    if (!gameFlow.go('run')) return;
+    this.scene.start('Run', this.setup);
   }
 
   update(_t: number, delta: number): void {

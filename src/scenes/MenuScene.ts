@@ -77,7 +77,7 @@ export class MenuScene extends Phaser.Scene {
 
   private buildButtons(): void {
     const { width: W } = GAME_CONFIG;
-    new Button(this, W / 2, bottomY(920), { width: 440, height: 110, label: '開始倒垃圾', fontSize: 46, fill: COLORS.orange, onClick: () => this.startGame() });
+    new Button(this, W / 2, bottomY(920), { width: 440, height: 110, label: '開始追垃圾車', fontSize: 46, fill: COLORS.orange, onClick: () => this.startGame() });
 
     this.diffInfo = this.add.text(W / 2, bottomY(996), '', { ...TEXT.small, fontSize: '22px', color: '#ffffff' }).setOrigin(0.5).setStroke('#2d1b00', 5);
     DIFFICULTIES.forEach((d, i) => {
@@ -142,10 +142,10 @@ export class MenuScene extends Phaser.Scene {
       const b = save.best[d];
       return [
         `【${DIFFICULTY_CONFIG[d].label}】最高分 ${b.bestScore.toLocaleString('zh-TW')}`,
-        `　最快下樓 ${b.bestTimeSec !== null ? `${b.bestTimeSec.toFixed(1)} 秒` : '—'}・最遠命中 ${b.bestDistanceM !== null ? `${b.bestDistanceM.toFixed(1)} 公尺` : '—'}`,
+        `　最遠 ${b.bestDistanceM} 公尺・最多 ${b.bestDelivered} 袋・最高連中 ${b.bestCombo}`,
       ];
     });
-    lines.push(`總遊玩 ${save.stats.plays} 次・成功 ${save.stats.wins}・失敗 ${save.stats.fails}`);
+    lines.push(`總遊玩 ${save.stats.plays} 次・一共送了 ${save.stats.delivered} 袋垃圾上車`);
     showOverlay(this, '最佳紀錄', lines);
   }
 
@@ -165,7 +165,7 @@ export class MenuScene extends Phaser.Scene {
       .text(W / 2, 352, '📣 好友挑戰！', { fontFamily: FONT_FAMILY, fontSize: '34px', fontStyle: '900', color: '#c1121f' })
       .setOrigin(0.5, 0);
     const body = this.add
-      .text(W / 2, 404, `${challengeHeadline(c)}\n總分 ${c.targetScore.toLocaleString('zh-TW')}・${DIFFICULTY_CONFIG[c.difficulty].label}模式\n你有辦法打敗他嗎？`, {
+      .text(W / 2, 404, `${challengeHeadline(c)}\n${DIFFICULTY_CONFIG[c.difficulty].label}模式・同一條路線\n你有辦法打敗他嗎？`, {
         fontFamily: FONT_FAMILY, fontSize: '26px', fontStyle: '800', color: '#2d1b00', align: 'center', lineSpacing: 8,
         wordWrap: { width: W - 120, useAdvancedWrap: true },
       })

@@ -13,19 +13,16 @@ export interface ShareSummary {
 export const THREADS_INTENT = 'https://www.threads.net/intent/post';
 export const MAX_SHARE_TEXT = 480;
 
-export function formatSeconds(s: number): string {
-  return `${s.toFixed(1)} 秒`;
-}
-
 export function buildShareText(s: ShareSummary): string {
   const o = s.outcome;
-  const floor = DIFFICULTY_CONFIG[o.setup.difficulty].startFloor;
   const lines = [
     `《垃圾車來了！》台灣人的極限運動`,
     `${s.title.emoji} ${s.title.name}（${DIFFICULTY_CONFIG[o.setup.difficulty].label}）`,
-    o.success ? `我從 ${floor} 樓衝下來，成功把垃圾丟上車！` : `我從 ${floor} 樓衝下來…然後失敗了 😭`,
-    o.stair.reachedGround ? `下樓時間：${formatSeconds(o.stair.stairTimeSec)}` : null,
-    o.success && o.throwDistanceM !== null ? `投擲距離：${o.throwDistanceM.toFixed(1)} 公尺` : null,
+    o.delivered > 0
+      ? `我追著垃圾車跑了 ${o.distanceM} 公尺，丟進 ${o.delivered} 袋垃圾！`
+      : `我追著垃圾車跑了 ${o.distanceM} 公尺…一袋都沒丟進 😭`,
+    o.maxCombo >= 2 ? `最高連中：${o.maxCombo} 袋` : null,
+    o.longestShotM > 0 ? `最遠命中：${o.longestShotM.toFixed(1)} 公尺` : null,
     `最終得分：${s.score.toLocaleString('zh-TW')}`,
     `「${s.line}」`,
     `你追得上垃圾車嗎？👉 ${s.challengeUrl}`,
