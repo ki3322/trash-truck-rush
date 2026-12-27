@@ -254,7 +254,7 @@ export function toOutcome(s: RunState, setup: RunSetup): RunOutcome {
     bankShots: s.bankShots,
     maxCombo: s.maxCombo,
     longestShotM: s.longestShotM,
-    distanceM: Math.round(runnerX(s)),
+    distanceM: Math.max(0, Math.round(runnerX(s))),
     durationSec: Math.round(s.timeMs / 100) / 10,
     stumbles: s.stumbles,
     throws: s.throws,

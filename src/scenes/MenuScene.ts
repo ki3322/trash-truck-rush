@@ -2,9 +2,9 @@ import Phaser from 'phaser';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { DIFFICULTY_CONFIG } from '../config/difficultyConfig';
 import { DISCLAIMER, HOW_TO_PLAY } from '../config/texts';
-import { GarbageTruck } from '../objects/GarbageTruck';
-import { Player } from '../objects/Player';
-import { drawApartmentFacade, drawSky, drawStreet } from '../objects/Scenery';
+import { MenuStage } from '../three/MenuStage';
+import { mountStage } from '../three/stage';
+import { paintBackdrop } from '../ui/backdrop';
 import { track } from '../systems/AnalyticsSystem';
 import { audio } from '../systems/AudioSystem';
 import { challengeHeadline } from '../systems/ChallengeSystem';
@@ -15,14 +15,12 @@ import { getDifficulty, getPendingChallenge, getSave, setDifficulty, setPendingC
 import { DIFFICULTIES, type Difficulty, type RunSetup } from '../types';
 import { Button } from '../ui/Button';
 import { onKey } from '../ui/keys';
-import { bottomY, centerView, fillViewExtents, topY } from '../ui/view';
+import { bottomY, centerView, topY } from '../ui/view';
 import { showOverlay } from '../ui/Overlay';
 import { COLORS, FONT_FAMILY, TEXT } from '../ui/theme';
 import { randomSeed } from '../utils/rng';
 
 export class MenuScene extends Phaser.Scene {
-  private player!: Player;
-  private truck!: GarbageTruck;
   private diffButtons: Partial<Record<Difficulty, Button>> = {};
   private challengePanel: Phaser.GameObjects.Container | null = null;
   private diffInfo!: Phaser.GameObjects.Text;
@@ -33,19 +31,12 @@ export class MenuScene extends Phaser.Scene {
 
   create(): void {
     const { width: W, height: H } = GAME_CONFIG;
-    const groundY = 860;
     this.diffButtons = {};
     this.challengePanel = null;
     audio.stopMusic();
     centerView(this);
-    fillViewExtents(this, 0x8fd3ff, 0xfff1c1);
-
-    drawSky(this, W, H);
-    drawStreet(this, W, groundY);
-    drawApartmentFacade(this, 20, groundY, 260, 5, 120);
-
-    this.truck = new GarbageTruck(this, 380, groundY, 90, false);
-    this.player = new Player(this, 170, groundY, 1.15).setPose('run').setFace('panic').setRunSpeed(0.8);
+    // The whole backdrop is the live 3D street; without WebGL fall back to a flat sky.
+    if (!mountStage(this, () => new MenuStage())) paintBackdrop(this, 0x8fd3ff, 0xfff1c1);
 
     // Title
     const title = this.add.text(W / 2, topY(120), '垃圾車來了！', { ...TEXT.title, fontSize: '96px' }).setOrigin(0.5);
@@ -196,13 +187,5 @@ export class MenuScene extends Phaser.Scene {
     track('game_start', { difficulty: setup.difficulty, challenge: challenge !== null });
     gameFlow.go('intro');
     this.scene.start('Intro', setup);
-  }
-
-  update(_time: number, delta: number): void {
-    this.player.tick(delta);
-    // Menu truck idles in, drives off, loops.
-    this.truck.x += (delta / 1000) * 40;
-    if (this.truck.x > GAME_CONFIG.width + 40) this.truck.x = 300;
-    this.truck.tick(delta, 40);
   }
 }

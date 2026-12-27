@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../config/gameConfig';
-import { faceTexture, signTexture, type Face3D } from './textures';
+import { signTexture } from './textures';
 
 /** Low-poly, code-built 3D models. 1 unit = 1 m; physics px → m is ÷ pxPerMeter. */
 
@@ -31,277 +31,22 @@ export function blobShadow(radius: number): THREE.Mesh {
   return m;
 }
 
-// ── People ───────────────────────────────────────────────
-
-export type Pose3D = 'idle' | 'run' | 'stumble' | 'dodge' | 'charge' | 'throw' | 'cheer' | 'cry' | 'still';
-
-export interface PersonLook {
-  readonly shirt: number;
-  readonly pants: number;
-  readonly skin: number;
-  readonly hair: number;
-  readonly hairStyle: 'short' | 'bun' | 'cap' | 'bald';
-  readonly slippers: number;
-  readonly scale: number;
-  readonly bag: number;
-}
-
-export const HERO_LOOK: PersonLook = {
-  shirt: 0xffffff, pants: 0x3d7ae0, skin: 0xf6c9a0, hair: 0x2b1d14, hairStyle: 'short', slippers: 0x1f9e89, scale: 1.4, bag: 0xff9ec7,
-};
-
 export function makeBag(color = 0xff9ec7, size = 1): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.32 * size, 14, 10), mat(color));
   body.scale.set(1, 0.9, 1);
   const knot = new THREE.Mesh(new THREE.ConeGeometry(0.1 * size, 0.2 * size, 6), mat(color));
   knot.position.y = 0.33 * size;
-  const ears = new THREE.Mesh(new THREE.BoxGeometry(0.06 * size, 0.18 * size, 0.24 * size), mat(0x2d1b00));
-  ears.position.y = 0.44 * size;
-  g.add(body, knot, ears);
+  // Two tied-off handles, like a real drawstring bag.
+  g.add(body, knot);
+  for (const side of [1, -1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07 * size, 0.2 * size, 6), mat(color));
+    ear.position.set(0, 0.46 * size, side * 0.07 * size);
+    ear.rotation.x = Math.PI + side * 0.5;
+    g.add(ear);
+  }
   return g;
 }
-
-/**
- * A cartoon resident, facing +x. Same pose vocabulary as the 2D Player so the
- * game logic can drive either.
- */
-export class Person3D {
-  readonly root = new THREE.Group();
-  private readonly body = new THREE.Group();
-  private readonly legL = new THREE.Group();
-  private readonly legR = new THREE.Group();
-  private readonly armL = new THREE.Group();
-  private readonly armR = new THREE.Group();
-  private readonly head = new THREE.Group();
-  private readonly face: THREE.Mesh;
-  private readonly bag: THREE.Group;
-  private readonly extraBag: THREE.Group;
-  private readonly slipperR: THREE.Mesh;
-  private pose: Pose3D = 'idle';
-  private faceKind: Face3D = 'normal';
-  private phase = Math.random() * 6;
-  private runSpeed = 0;
-  private charge = 0;
-
-  constructor(private readonly look: PersonLook = HERO_LOOK) {
-    const s = look.scale;
-    this.root.add(blobShadow(0.45 * s));
-    this.root.add(this.body);
-    this.body.scale.setScalar(s);
-
-    const leg = (z: number, group: THREE.Group) => {
-      group.position.set(0, 0.8, z);
-      const l = box(0.13, 0.78, 0.13, look.skin);
-      l.position.y = -0.4;
-      const slipper = box(0.3, 0.05, 0.15, look.slippers);
-      slipper.position.set(0.05, -0.79, 0);
-      group.add(l, slipper);
-      this.body.add(group);
-      return slipper;
-    };
-    leg(-0.1, this.legL);
-    this.slipperR = leg(0.1, this.legR);
-
-    const shorts = box(0.28, 0.24, 0.44, look.pants);
-    shorts.position.y = 0.86;
-    const shirt = box(0.28, 0.5, 0.42, look.shirt);
-    shirt.position.y = 1.18;
-    const logo = box(0.02, 0.1, 0.18, 0xf5c400);
-    logo.position.set(0.15, 1.22, 0);
-    this.body.add(shorts, shirt, logo);
-
-    const arm = (z: number, group: THREE.Group) => {
-      group.position.set(0, 1.38, z);
-      const a = box(0.11, 0.55, 0.11, look.skin);
-      a.position.y = -0.28;
-      const sleeve = box(0.14, 0.16, 0.14, look.shirt);
-      sleeve.position.y = -0.06;
-      group.add(a, sleeve);
-      this.body.add(group);
-    };
-    arm(-0.27, this.armL);
-    arm(0.27, this.armR);
-
-    this.head.position.y = 1.66;
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), mat(look.skin));
-    this.face = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.3, 0.3),
-      new THREE.MeshBasicMaterial({ map: faceTexture('normal', look.skin), transparent: false }),
-    );
-    this.face.position.x = 0.195;
-    this.face.rotation.y = Math.PI / 2;
-    this.head.add(skull, this.face, this.makeHair());
-    this.body.add(this.head);
-
-    this.bag = makeBag(look.bag, 0.9);
-    this.bag.position.set(0.05, -0.62, 0.05);
-    this.armR.add(this.bag);
-    this.extraBag = makeBag(0xffd166, 0.7);
-    this.extraBag.position.set(0, -0.6, -0.05);
-    this.extraBag.visible = false;
-    this.armL.add(this.extraBag);
-  }
-
-  private makeHair(): THREE.Object3D {
-    const g = new THREE.Group();
-    const { hair, hairStyle } = this.look;
-    if (hairStyle === 'bald') return g;
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.215, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(hairStyle === 'cap' ? 0xe63946 : hair));
-    cap.position.y = 0.03;
-    g.add(cap);
-    if (hairStyle === 'bun') {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), mat(hair));
-      bun.position.set(-0.12, 0.2, 0);
-      g.add(bun);
-    }
-    if (hairStyle === 'cap') {
-      const brim = box(0.2, 0.03, 0.3, 0xe63946);
-      brim.position.set(0.17, 0.05, 0);
-      g.add(brim);
-    }
-    return g;
-  }
-
-  setFace(face: Face3D): this {
-    if (face !== this.faceKind) {
-      this.faceKind = face;
-      (this.face.material as THREE.MeshBasicMaterial).map = faceTexture(face, this.look.skin);
-    }
-    return this;
-  }
-
-  setPose(pose: Pose3D): this {
-    this.pose = pose;
-    return this;
-  }
-
-  getPose(): Pose3D {
-    return this.pose;
-  }
-
-  setRunSpeed(r: number): this {
-    this.runSpeed = Math.min(1, Math.max(0, r));
-    return this;
-  }
-
-  setCharge(r: number): this {
-    this.charge = r;
-    return this;
-  }
-
-  setBagVisible(on: boolean): this {
-    this.bag.visible = on;
-    return this;
-  }
-
-  setExtraBag(on: boolean): this {
-    this.extraBag.visible = on;
-    return this;
-  }
-
-  setBarefoot(on: boolean): this {
-    this.slipperR.visible = !on;
-    return this;
-  }
-
-  /** World position of the bag hand. */
-  handWorld(target = new THREE.Vector3()): THREE.Vector3 {
-    return this.bag.getWorldPosition(target);
-  }
-
-  tick(dtMs: number): void {
-    const dt = dtMs / 1000;
-    const hz = this.pose === 'run' ? 2 + this.runSpeed * 4 : 1.2;
-    this.phase += dt * hz * Math.PI * 2;
-    const s = Math.sin(this.phase);
-    const c = Math.cos(this.phase);
-    let legA = 0;
-    let legB = 0;
-    let armA = 0.15;
-    let armB = -0.15;
-    let lean = 0;
-    let lift = 0;
-    let headTilt = 0;
-    switch (this.pose) {
-      case 'idle':
-        lift = Math.abs(s) * 0.02;
-        break;
-      case 'still':
-        lift = Math.sin(this.phase * 3) * 0.01;
-        this.setFace('focus');
-        break;
-      case 'run': {
-        const amp = 0.55 + this.runSpeed * 0.45;
-        legA = s * amp;
-        legB = -s * amp;
-        armA = -s * amp * 1.2;
-        armB = s * amp * 1.2;
-        lean = -0.12 - this.runSpeed * 0.15;
-        lift = Math.abs(c) * (0.05 + this.runSpeed * 0.06);
-        break;
-      }
-      case 'stumble':
-        lean = 0.35;
-        armA = 2.4;
-        armB = 2.8;
-        legA = 0.6;
-        this.setFace('shock');
-        break;
-      case 'dodge':
-        lift = 0.35;
-        legA = 0.9;
-        legB = -0.6;
-        armA = 2.6;
-        armB = 2.2;
-        break;
-      case 'charge':
-        armB = -1.4 - this.charge * 1.2;
-        armA = 0.6;
-        lean = 0.12 + this.charge * 0.1;
-        legA = 0.3;
-        legB = -0.3;
-        this.setFace('focus');
-        break;
-      case 'throw':
-        armB = 2.5;
-        armA = -0.5;
-        lean = -0.2;
-        legA = -0.3;
-        legB = 0.4;
-        break;
-      case 'cheer':
-        lift = Math.abs(s) * 0.4;
-        armA = 2.9 + s * 0.2;
-        armB = 2.9 - s * 0.2;
-        this.setFace('happy');
-        break;
-      case 'cry':
-        lean = -0.25;
-        headTilt = -0.35 + s * 0.04;
-        armA = 0.1;
-        armB = -0.1;
-        this.setFace('sad');
-        break;
-    }
-    this.legL.rotation.z = legA;
-    this.legR.rotation.z = legB;
-    this.armL.rotation.z = armA;
-    this.armR.rotation.z = armB;
-    this.body.rotation.z = lean;
-    this.body.position.y = lift;
-    this.head.rotation.z = headTilt;
-  }
-}
-
-/** Neighbour looks for the crowd (阿伯、阿姨、學生、上班族…). */
-export const NEIGHBOR_LOOKS: readonly PersonLook[] = [
-  { shirt: 0xe9e9e9, pants: 0x4a4a4a, skin: 0xe9b98f, hair: 0xbdbdbd, hairStyle: 'bald', slippers: 0x3d7ae0, scale: 1.35, bag: 0xffd166 }, // 阿伯
-  { shirt: 0xc0392b, pants: 0x34495e, skin: 0xf3c7a5, hair: 0x5d4037, hairStyle: 'bun', slippers: 0xe63946, scale: 1.3, bag: 0x7ed957 }, // 阿姨
-  { shirt: 0x2a9d8f, pants: 0x1d3557, skin: 0xf6c9a0, hair: 0x1b1b1b, hairStyle: 'cap', slippers: 0xffffff, scale: 1.38, bag: 0x6ec6ff }, // 學生
-  { shirt: 0xdfe7f2, pants: 0x22223b, skin: 0xedc3a0, hair: 0x111111, hairStyle: 'short', slippers: 0x111111, scale: 1.45, bag: 0xb388ff }, // 上班族
-  { shirt: 0xf4a261, pants: 0x6d4c41, skin: 0xd9a37a, hair: 0x3e2723, hairStyle: 'short', slippers: 0x2a9d8f, scale: 1.33, bag: 0xff9ec7 }, // 夜市老闆
-];
 
 // ── Garbage truck ────────────────────────────────────────
 

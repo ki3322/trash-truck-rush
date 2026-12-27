@@ -2,7 +2,6 @@ import Phaser from 'phaser';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { DIFFICULTY_CONFIG } from '../config/difficultyConfig';
 import { RESULT_HEADLINES, resultLine } from '../config/texts';
-import { Player } from '../objects/Player';
 import { track } from '../systems/AnalyticsSystem';
 import { audio } from '../systems/AudioSystem';
 import { buildChallengeUrl } from '../systems/ChallengeSystem';
@@ -16,12 +15,17 @@ import { gameBaseUrl, getSave, updateSave } from '../state';
 import type { RunOutcome, RunSetup } from '../types';
 import { Button } from '../ui/Button';
 import { onKey } from '../ui/keys';
-import { bottomY, centerView, fillViewExtents, topY } from '../ui/view';
+import { ResultStage } from '../three/ResultStage';
+import { mountStage } from '../three/stage';
+import { paintBackdrop } from '../ui/backdrop';
+import { bottomY, centerView, topY } from '../ui/view';
 import { toast } from '../ui/Overlay';
 import { COLORS, FONT_FAMILY, TEXT } from '../ui/theme';
 import { randomSeed } from '../utils/rng';
 
 const MAX_STARS = 3;
+/** How strongly the result colours wash over the 3D street. */
+const BACKDROP_TINT = 0.45;
 /** Score card geometry (design px). */
 const CARD = { top: 452, height: 408, rowHeight: 38 } as const;
 
@@ -29,7 +33,6 @@ export class ResultScene extends Phaser.Scene {
   private outcome!: RunOutcome;
   private summary!: ShareSummary;
   private imageBlob: Blob | null = null;
-  private player!: Player;
   private leaving = false;
 
   constructor() {
@@ -44,7 +47,7 @@ export class ResultScene extends Phaser.Scene {
 
   create(): void {
     const o = this.outcome;
-    const { width: W, height: H } = GAME_CONFIG;
+    const { width: W } = GAME_CONFIG;
     const stars = starsFor(o.score);
     const good = stars > 0;
     const title = getTitle(o);
@@ -62,19 +65,17 @@ export class ResultScene extends Phaser.Scene {
     this.trackOutcome();
     void this.prepareImage();
 
-    const bg = this.add.graphics();
-    const [c1, c2] = good ? [0xffe680, 0xff9f43] : [0xcfd8e8, 0x7d8fb3];
-    bg.fillGradientStyle(c1, c1, c2, c2, 1);
-    bg.fillRect(0, 0, W, H);
     centerView(this);
-    fillViewExtents(this, c1, c2);
+    // 3D street behind a warm (or gloomy) wash that keeps the text readable.
+    const [c1, c2] = good ? [0xffe680, 0xff9f43] : [0xcfd8e8, 0x7d8fb3];
+    const staged = mountStage(this, () => new ResultStage(good, stars)) !== null;
+    paintBackdrop(this, c1, c2, staged ? BACKDROP_TINT : 1);
 
     this.add.text(W / 2, topY(78), RESULT_HEADLINES[stars], { ...TEXT.title, fontSize: '72px' }).setOrigin(0.5);
     const sub = `${DIFFICULTY_CONFIG[o.setup.difficulty].label}模式・追了 ${o.distanceM} 公尺・撐了 ${Math.round(o.durationSec)} 秒`;
     this.add.text(W / 2, topY(150), sub, { ...TEXT.body, fontSize: '28px', fontStyle: '800' }).setOrigin(0.5);
 
     this.drawStars(stars);
-    this.player = new Player(this, 112, 430, 1.25).setPose(good ? 'cheer' : 'cry');
 
     const titleColor = good ? '#e85d04' : '#3d5a80';
     this.add.text(430, 290, `${title.emoji} ${title.name}`, { ...TEXT.h2, fontSize: '42px', color: titleColor, align: 'center', wordWrap: { width: 480, useAdvancedWrap: true } }).setOrigin(0.5);
@@ -244,9 +245,5 @@ export class ResultScene extends Phaser.Scene {
     if (this.leaving || !gameFlow.go('menu')) return;
     this.leaving = true;
     this.scene.start('Menu');
-  }
-
-  update(_t: number, delta: number): void {
-    this.player.tick(delta);
   }
 }

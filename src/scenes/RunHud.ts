@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { RUN_CONFIG } from '../config/runConfig';
-import { drawBag } from '../objects/Player';
+import { drawBag } from '../ui/backdrop';
 import { aimFromDrag, type DragAim } from '../run/aimInput';
 import type { Aim, Landing } from '../run/flight';
 import { comboMultiplier, type RunState } from '../run/model';

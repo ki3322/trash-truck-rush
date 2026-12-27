@@ -2,7 +2,7 @@
 
 > 台灣人的極限運動 — 用第一人稱視角在巷子裡追著垃圾車跑，邊閃障礙邊把垃圾袋丟進車斗，看你能撐多久！
 
-手機直向為主的 HTML5 網頁遊戲（Three.js 第一人稱 3D 畫面 + Phaser 3 介面 + TypeScript + Vite）。免下載、免註冊，所有美術與音效都由程式即時繪製／合成，不依賴任何外部素材。
+手機直向為主的 HTML5 網頁遊戲。所有畫面（首頁、開場動畫、追車、結算）都是 Three.js 的 3D 場景，Phaser 3 只負責疊在上面的文字、按鈕和觸控（TypeScript + Vite）。免下載、免註冊，所有美術與音效都由程式即時繪製／合成，不依賴任何外部素材。
 
 開發規格（優化後的 prompt）見 [PROMPT.md](PROMPT.md)。
 
@@ -71,11 +71,11 @@ src/
 ├── config/        平衡參數（runConfig）、畫面與垃圾車尺寸（gameConfig）、難度（difficultyConfig）、文案（texts）
 ├── run/           純邏輯：model（整局狀態與計分）、flight（垃圾袋飛行與反彈）、spawner（障礙與道具）、
 │                  truckPath（垃圾車換車道路線）、aimInput（滑動轉成力道與方向）、geometry
-├── three/         Three.js：World3D（疊在 Phaser 底下的 3D 圖層）、RunWorld3D（街道、垃圾車、障礙、手上的垃圾袋）、models、textures
+├── three/         Three.js：World3D（疊在 Phaser 底下的 3D 圖層）、street（共用的巷弄場景）、
+│                  MenuStage / IntroStage / ResultStage（首頁、開場、結算的 3D 場景）、RunWorld3D（追車畫面）、models、textures
 ├── systems/       TitleSystem、ChallengeSystem、StorageSystem、GameFlow；以及 Audio / Share / Analytics
-├── objects/       首頁、開場、結算用的 2D 程式繪圖（Player、GarbageTruck、Scenery）
 ├── scenes/        Boot → Menu → Intro → Run（+ RunHud）→ Result；「再追一次」直接回到 Run
-├── ui/            Button、Overlay/Toast、theme、view
+├── ui/            Button、Overlay/Toast、backdrop、theme、view
 ├── state.ts       跨場景的存檔與選項
 └── main.ts
 tests/             Vitest 單元測試（追車規則、飛行與命中、障礙生成、稱號、存檔、挑戰參數、分享、狀態機）
@@ -96,8 +96,9 @@ e2e/               Playwright E2E（三種難度由機器人實際玩一局、�
 
 ## 已完成功能
 
-- 首頁（動畫標題、垃圾車、主角）、玩法說明、最佳紀錄、難度選擇、音效／震動開關、免責聲明
-- 可跳過的開場劇情（滑手機 → 聽到垃圾車 → 抓垃圾袋衝出門）
+- 3D 首頁：整條巷子的鄰居追著垃圾車跑；玩法說明、最佳紀錄、難度選擇、音效／震動開關、免責聲明
+- 可跳過的 3D 開場動畫（在客廳滑手機 → 垃圾車從鐵窗外開過 → 抓垃圾袋衝出門）
+- 3D 結算場景：成績好時垃圾車停在路邊、鄰居一起歡呼；沒追到時垃圾車在黃昏中開走
 - 第一人稱 3D 巷弄：公寓、招牌、三線道、會換車道的垃圾車；跑步時鏡頭晃動、換車道時傾斜、撞到時震動
 - 無限追車：垃圾車越開越快、障礙越來越密；距離條與「快丟！」紅框警示
 - 三種障礙（機車、鞋櫃、阿嬤）、兩種道具（垃圾袋、能量飲料）
@@ -113,7 +114,7 @@ e2e/               Playwright E2E（三種難度由機器人實際玩一局、�
 
 ## 已知問題與限制
 
-- 需要 WebGL；不支援的裝置會顯示提示並回到首頁。
+- 需要 WebGL；不支援的裝置首頁、開場、結算會改用純色背景，追車畫面會顯示提示並回到首頁。
 - 桌面會左右留邊（以手機直向為主，尚未做寬螢幕版面）。
 - 高解析度手機上文字略有柔化：Phaser 3.90 沒有渲染倍率設定，畫布以 720 寬邏輯解析度放大顯示。
 - PWA 尚未加入 Service Worker，所以沒有離線遊玩。
