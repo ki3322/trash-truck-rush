@@ -8,7 +8,7 @@ import { STREET, StreetSet, lightStreet } from './street';
 import { signTexture, tileTexture } from './textures';
 import { World3D } from './World3D';
 
-/** Story beats, in order; the Phaser scene decides when each one starts. */
+/** Story beats, in order; the opening screen decides when each one starts. */
 export type IntroBeat = 'phone' | 'hear' | 'shock' | 'go';
 
 /** Ground-floor flat beside the alley (metres). The window wall faces the road. */

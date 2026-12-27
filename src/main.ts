@@ -1,16 +1,16 @@
-import Phaser from 'phaser';
 import './style.css';
-import { GAME_CONFIG } from './config/gameConfig';
-import { VIEW } from './ui/view';
-import { BootScene } from './scenes/BootScene';
-import { MenuScene } from './scenes/MenuScene';
-import { IntroScene } from './scenes/IntroScene';
-import { RunScene } from './scenes/RunScene';
-import { ResultScene } from './scenes/ResultScene';
+import { App, type ScreenFactories } from './app/App';
+import { IntroScreen } from './screens/IntroScreen';
+import { MenuScreen } from './screens/MenuScreen';
+import { ResultScreen } from './screens/ResultScreen';
+import { RunScreen } from './screens/RunScreen';
 import { initAnalytics, track } from './systems/AnalyticsSystem';
 import { audio } from './systems/AudioSystem';
 import { challengeFromLocation } from './systems/ChallengeSystem';
+import { gameFlow } from './systems/GameFlow';
 import { setDifficulty, setPendingChallenge } from './state';
+import { World3D } from './three/World3D';
+import { h } from './ui/dom';
 
 initAnalytics(import.meta.env.VITE_GA_ID as string | undefined);
 
@@ -29,24 +29,29 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 // iOS only allows audio after a touch: unlock on the very first one, anywhere.
 document.addEventListener('pointerdown', () => audio.unlock(), { passive: true });
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game',
-  // Transparent so the Three.js layer underneath shows through during the run.
-  transparent: true,
-  width: GAME_CONFIG.width,
-  height: VIEW.height,
-  scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-  },
-  input: { activePointers: 3 },
-  render: { antialias: true, roundPixels: false },
-  scene: [BootScene, MenuScene, IntroScene, RunScene, ResultScene],
-});
+const SCREENS: ScreenFactories = {
+  menu: (app) => new MenuScreen(app),
+  intro: (app, setup) => new IntroScreen(app, setup),
+  run: (app, setup) => new RunScreen(app, setup),
+  result: (app, outcome) => new ResultScreen(app, outcome),
+};
 
-// Expose for automated playtesting in development only.
-if (import.meta.env.DEV) {
-  const w = window as unknown as Record<string, unknown>;
-  w.__game = game;
+function start(): void {
+  const container = document.getElementById('game');
+  if (!container) throw new Error('Missing #game container');
+  const ui = h('div', '');
+  ui.id = 'ui';
+  const stage = h('div', '', [ui]);
+  stage.id = 'stage';
+  container.append(stage);
+
+  const app = new App(container, stage, ui, World3D.tryCreate(stage), SCREENS);
+  gameFlow.go('menu');
+  app.go('menu', undefined);
+  document.getElementById('loading')?.remove();
+
+  // Expose for automated playtesting in development only.
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__app = app;
 }
+
+start();

@@ -56,7 +56,7 @@ class AudioSystemImpl {
     }
   }
 
-  /** Silence everything while the tab is hidden (Phaser pauses, intervals don't). */
+  /** Silence everything while the tab is hidden (the frame loop pauses, intervals don't). */
   private bindVisibility(): void {
     if (this.visibilityBound) return;
     this.visibilityBound = true;

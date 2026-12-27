@@ -16,10 +16,26 @@
     <meta property="og:description" content="你追得上垃圾車嗎？從五樓衝下樓、把垃圾丟上移動中的垃圾車！" />
     <meta property="og:type" content="website" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <style>
+      #loading { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #f5c400; color: #2d1b00; font: 900 30px/1.3 "PingFang TC", "Noto Sans TC", system-ui, sans-serif; }
+      .loading-truck { font-size: 72px; animation: loading-drive 0.5s ease-in-out infinite alternate; }
+      .loading-bar { width: 200px; height: 12px; border: 3px solid #2d1b00; border-radius: 10px; overflow: hidden; background: #fff; }
+      .loading-bar i { display: block; height: 100%; width: 40%; border-radius: 10px; background: #ff8c1a; animation: loading-slide 1s ease-in-out infinite alternate; }
+      .loading-text { font-size: 16px; font-weight: 700; }
+      @keyframes loading-drive { to { transform: translateY(-8px) rotate(-3deg); } }
+      @keyframes loading-slide { to { transform: translateX(150%); } }
+    </style>
     <title>垃圾車來了！Trash Truck Rush Taiwan</title>
   </head>
   <body>
     <div id="game"></div>
+    <!-- Shown until the game script has loaded; styled inline so it appears at once. -->
+    <div id="loading">
+      <div class="loading-truck">🚛</div>
+      <div class="loading-title">垃圾車來了！</div>
+      <div class="loading-bar"><i></i></div>
+      <div class="loading-text">載入中…</div>
+    </div>
     <div id="rotate"><div><span>📱</span>請把手機轉成直向<br />垃圾車在等你！</div></div>
     <noscript>這個遊戲需要開啟 JavaScript 才能遊玩。</noscript>
     <script type="module" src="/src/main.ts"></script>

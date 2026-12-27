@@ -1,17 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type W = { __game: any; __bot?: number };
+type W = { __app: any; __bot?: number };
 
-const game = (page: Page) => page.evaluate(() => (window as unknown as W).__game.scene.getScenes(true).map((s: any) => s.scene.key).join(','));
+const screenName = (page: Page) => page.evaluate(() => (window as unknown as W).__app.screenName);
 
 async function waitForScene(page: Page, key: string, timeout = 15_000) {
-  await page.waitForFunction((k) => (window as unknown as W).__game?.scene.getScene(k)?.sys.isActive(), key, { timeout });
+  await page.waitForFunction((k) => (window as unknown as W).__app?.screenName === k.toLowerCase(), key, { timeout });
 }
 
 const runState = (page: Page) =>
   page.evaluate(() => {
-    const r = (window as unknown as W).__game.scene.getScene('Run');
+    const r = (window as unknown as W).__app.screen;
     const s = r.state;
     return { score: s.score, gapM: s.gapM, bags: s.bags, delivered: s.delivered, stumbles: s.stumbles, throws: s.throws, flying: s.flight !== null, lane: r.currentLane(), over: s.over };
   });
@@ -20,7 +20,7 @@ async function startRun(page: Page, difficulty: 'normal' | 'hard' | 'hell', url 
   await page.goto(url);
   await waitForScene(page, 'Menu');
   await page.evaluate((d) => {
-    const m = (window as unknown as W).__game.scene.getScene('Menu');
+    const m = (window as unknown as W).__app.screen;
     m.selectDifficulty(d);
     m.startGame();
   }, difficulty);
@@ -28,24 +28,21 @@ async function startRun(page: Page, difficulty: 'normal' | 'hard' | 'hell', url 
   await page.waitForTimeout(500); // keys are armed shortly after a scene starts
   await page.keyboard.press('Space'); // skip intro
   await waitForScene(page, 'Run');
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').running, null, { timeout: 10_000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.running, null, { timeout: 10_000 });
 }
 
-/** Design-space point → CSS pixels on the page. */
-async function toCss(page: Page, x: number, yFromBottom: number) {
-  return page.evaluate(([dx, dy]) => {
-    const g = (window as unknown as W).__game;
-    const rect = g.canvas.getBoundingClientRect();
-    const k = rect.width / g.scale.width;
-    return { x: rect.left + dx * k, y: rect.top + (g.scale.height - dy) * k };
-  }, [x, yFromBottom] as const);
+/** Centre of an element, in CSS pixels on the page. */
+async function centerOf(page: Page, selector: string, index = 0) {
+  const box = await page.locator(selector).nth(index).boundingBox();
+  if (!box) throw new Error(`No element for ${selector}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
 /** A simple player: dodge obstacles, grab bags, throw whenever the game says it would go in. */
 async function startBot(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as W;
-    const r = w.__game.scene.getScene('Run');
+    const r = w.__app.screen;
     const LOOK_AHEAD = 16;
     const HAZARDS = ['scooter', 'cabinet', 'granny'];
     w.__bot = window.setInterval(() => {
@@ -75,7 +72,7 @@ const stopBot = (page: Page) => page.evaluate(() => window.clearInterval((window
 /** Push the truck to the edge of escaping so the run ends within a moment. */
 const letTruckEscape = (page: Page) =>
   page.evaluate(() => {
-    const r = (window as unknown as W).__game.scene.getScene('Run');
+    const r = (window as unknown as W).__app.screen;
     r.state = { ...r.state, gapM: 31.95, surgeM: 0, bags: 0 };
   });
 
@@ -84,7 +81,9 @@ test('menu renders with no errors', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await waitForScene(page, 'Menu');
-  expect(await game(page)).toBe('Menu');
+  expect(await screenName(page)).toBe('menu');
+  await expect(page.locator('.btn-start')).toBeVisible();
+  await expect(page.locator('#loading')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -94,7 +93,7 @@ for (const difficulty of ['normal', 'hard', 'hell'] as const) {
     page.on('pageerror', (e) => errors.push(String(e)));
     await startRun(page, difficulty);
     await startBot(page);
-    await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').state.delivered >= 3, null, { timeout: 40_000 });
+    await page.waitForFunction(() => (window as unknown as W).__app.screen.state.delivered >= 3, null, { timeout: 40_000 });
     await stopBot(page);
     const mid = await runState(page);
     expect(mid.score).toBeGreaterThan(300);
@@ -103,7 +102,7 @@ for (const difficulty of ['normal', 'hard', 'hell'] as const) {
     await letTruckEscape(page);
     await waitForScene(page, 'Result', 20_000);
     const result = await page.evaluate(() => {
-      const s = (window as unknown as W).__game.scene.getScene('Result');
+      const s = (window as unknown as W).__app.screen;
       return { outcome: s.outcome, url: s.summary.challengeUrl, title: s.summary.title.id };
     });
     expect(result.outcome.delivered).toBeGreaterThanOrEqual(3);
@@ -132,7 +131,7 @@ test('the truck gets away if you never throw, and retry goes straight back to th
   await page.waitForTimeout(900); // retry key is armed late
   await page.keyboard.press('Enter');
   await waitForScene(page, 'Run');
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').running, null, { timeout: 10_000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.running, null, { timeout: 10_000 });
   const fresh = await runState(page);
   expect(fresh.delivered).toBe(0);
   expect(fresh.gapM).toBeLessThan(15);
@@ -140,15 +139,15 @@ test('the truck gets away if you never throw, and retry goes straight back to th
 
 test('touch: lane buttons steer, a tap wastes nothing, a swipe up throws a bag', async ({ page }) => {
   await startRun(page, 'normal');
-  const right = await toCss(page, 22 + 150 + 14 + 75, 110);
-  const left = await toCss(page, 22 + 75, 110);
+  const left = await centerOf(page, '.btn-lane', 0);
+  const right = await centerOf(page, '.btn-lane', 1);
   await page.touchscreen.tap(right.x, right.y);
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 1, null, { timeout: 3000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.currentLane() === 1, null, { timeout: 3000 });
   await page.touchscreen.tap(left.x, left.y);
   await page.touchscreen.tap(left.x, left.y);
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === -1, null, { timeout: 3000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.currentLane() === -1, null, { timeout: 3000 });
 
-  const mid = await toCss(page, 400, 500);
+  const mid = await centerOf(page, '#stage');
   const bags = (await runState(page)).bags;
   await page.touchscreen.tap(mid.x, mid.y);
   await page.waitForTimeout(200);
@@ -163,7 +162,7 @@ test('touch: lane buttons steer, a tap wastes nothing, a swipe up throws a bag',
     await touch('touchMove', mid.y - i * 10);
     await page.waitForTimeout(20);
   }
-  const aiming = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Run').aim);
+  const aiming = await page.evaluate(() => (window as unknown as W).__app.screen.aim);
   expect(aiming).not.toBeNull();
   expect(aiming.power).toBeGreaterThan(0);
   await touch('touchEnd', null);
@@ -176,9 +175,9 @@ test('touch: lane buttons steer, a tap wastes nothing, a swipe up throws a bag',
 test('keyboard: A/D change lanes and holding Space then releasing throws', async ({ page }) => {
   await startRun(page, 'normal');
   await page.keyboard.press('KeyD');
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 1, null, { timeout: 3000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.currentLane() === 1, null, { timeout: 3000 });
   await page.keyboard.press('ArrowLeft');
-  await page.waitForFunction(() => (window as unknown as W).__game.scene.getScene('Run').currentLane() === 0, null, { timeout: 3000 });
+  await page.waitForFunction(() => (window as unknown as W).__app.screen.currentLane() === 0, null, { timeout: 3000 });
   await page.keyboard.down('Space');
   await page.waitForTimeout(350);
   await page.keyboard.up('Space');
@@ -189,10 +188,10 @@ test('keyboard: A/D change lanes and holding Space then releasing throws', async
 test('challenge link locks difficulty and seed, and the result compares with the friend', async ({ page }) => {
   await page.goto('/?challenge=2.x.abc123.2850.168');
   await waitForScene(page, 'Menu');
-  expect(await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel !== null)).toBe(true);
-  await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').startGame());
+  expect(await page.evaluate(() => (window as unknown as W).__app.screen.challengePanel !== null)).toBe(true);
+  await page.evaluate(() => (window as unknown as W).__app.screen.startGame());
   await waitForScene(page, 'Intro');
-  const setup = await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Intro').setup);
+  const setup = await page.evaluate(() => (window as unknown as W).__app.screen.setup);
   expect(setup.difficulty).toBe('hell');
   expect(setup.seed).toBe(parseInt('abc123', 36));
   expect(setup.challenge.targetScore).toBe(2850);
@@ -202,7 +201,7 @@ test('tampered and old-version challenge links are ignored', async ({ page }) =>
   for (const code of ['2.h.%3Cscript%3E.99999999.1', '1.h.abc123.2850.168']) {
     await page.goto(`/?challenge=${code}`);
     await waitForScene(page, 'Menu');
-    expect(await page.evaluate(() => (window as unknown as W).__game.scene.getScene('Menu').challengePanel)).toBeNull();
+    expect(await page.evaluate(() => (window as unknown as W).__app.screen.challengePanel)).toBeNull();
   }
 });
 

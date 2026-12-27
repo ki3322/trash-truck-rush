@@ -2,7 +2,7 @@
 
 > 台灣人的極限運動 — 用第一人稱視角在巷子裡追著垃圾車跑，邊閃障礙邊把垃圾袋丟進車斗，看你能撐多久！
 
-手機直向為主的 HTML5 網頁遊戲。所有畫面（首頁、開場動畫、追車、結算）都是 Three.js 的 3D 場景，Phaser 3 只負責疊在上面的文字、按鈕和觸控（TypeScript + Vite）。免下載、免註冊，所有美術與音效都由程式即時繪製／合成，不依賴任何外部素材。
+手機直向為主的 HTML5 網頁遊戲。所有畫面（首頁、開場動畫、追車、結算）都是 Three.js 的 3D 場景，文字、按鈕和觸控則是疊在上面的一般網頁元素（TypeScript + Vite，沒有遊戲引擎）。免下載、免註冊，所有美術與音效都由程式即時繪製／合成，不依賴任何外部素材。
 
 開發規格（優化後的 prompt）見 [PROMPT.md](PROMPT.md)。
 
@@ -71,11 +71,13 @@ src/
 ├── config/        平衡參數（runConfig）、畫面與垃圾車尺寸（gameConfig）、難度（difficultyConfig）、文案（texts）
 ├── run/           純邏輯：model（整局狀態與計分）、flight（垃圾袋飛行與反彈）、spawner（障礙與道具）、
 │                  truckPath（垃圾車換車道路線）、aimInput（滑動轉成力道與方向）、geometry
-├── three/         Three.js：World3D（疊在 Phaser 底下的 3D 圖層）、street（共用的巷弄場景）、
+├── three/         Three.js：World3D（疊在介面底下的 3D 圖層）、street（共用的巷弄場景）、
 │                  MenuStage / IntroStage / ResultStage（首頁、開場、結算的 3D 場景）、RunWorld3D（追車畫面）、models、textures
 ├── systems/       TitleSystem、ChallengeSystem、StorageSystem、GameFlow；以及 Audio / Share / Analytics
-├── scenes/        Boot → Menu → Intro → Run（+ RunHud）→ Result；「再追一次」直接回到 Run
-├── ui/            Button、Overlay/Toast、backdrop、theme、view
+├── app/           App（畫面縮放、每幀更新、切換畫面）、ScreenBase（計時器、按鍵、3D 背景的共用處理）
+├── screens/       Menu → Intro → Run（+ RunHud）→ Result；「再追一次」直接回到 Run
+├── ui/            dom（按鈕、提示、彈出文字）、layout（畫面尺寸計算）、theme
+├── style.css      所有介面樣式
 ├── state.ts       跨場景的存檔與選項
 └── main.ts
 tests/             Vitest 單元測試（追車規則、飛行與命中、障礙生成、稱號、存檔、挑戰參數、分享、狀態機）
@@ -83,10 +85,10 @@ e2e/               Playwright E2E（三種難度由機器人實際玩一局、�
 ```
 
 設計重點：
-- **規則與畫面分離**：`src/run/` 完全不依賴 Phaser 或 Three.js，每一步都回傳新的狀態；3D 畫面只負責把狀態畫出來。
+- **規則與畫面分離**：`src/run/` 完全不依賴畫面或 Three.js，每一步都回傳新的狀態；3D 畫面只負責把狀態畫出來。
 - **可預測物理**：固定時間步長（1/120 秒）的拋物線與反彈，在垃圾車的移動座標系計算；瞄準準星和實際飛行用同一套 `stepFlight()`，所以「準星綠了就會進」。
 - **可重現關卡**：垃圾車路線、障礙與道具都由種子決定，挑戰連結帶種子，朋友跑的是同一條路。
-- **3D 疊在 2D 底下**：Three.js 畫布在下層，Phaser 畫布透明疊在上面負責分數、按鈕和觸控。
+- **3D 在下、網頁介面在上**：Three.js 畫布在下層，分數、按鈕和觸控是疊在上面的 HTML／CSS。介面尺寸以 rem 為單位（1rem = 10 個設計像素），隨螢幕等比縮放，文字在高解析度手機上保持銳利。
 
 ## 調整平衡
 
@@ -116,7 +118,7 @@ e2e/               Playwright E2E（三種難度由機器人實際玩一局、�
 
 - 需要 WebGL；不支援的裝置首頁、開場、結算會改用純色背景，追車畫面會顯示提示並回到首頁。
 - 桌面會左右留邊（以手機直向為主，尚未做寬螢幕版面）。
-- 高解析度手機上文字略有柔化：Phaser 3.90 沒有渲染倍率設定，畫布以 720 寬邏輯解析度放大顯示。
+- 首次載入約 190 KB（壓縮後），主要是 Three.js。
 - PWA 尚未加入 Service Worker，所以沒有離線遊玩。
 - 圖片分享到 Threads：多數手機瀏覽器透過系統分享選單可直接附圖；桌面與部分瀏覽器只能開啟 Threads 發文頁並帶入文字，需手動附上下載的圖片。
 - 挑戰連結資料可被修改，僅供趣味比較，不具防作弊能力。
